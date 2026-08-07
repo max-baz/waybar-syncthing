@@ -14,7 +14,7 @@ After installing, add this to `~/.config/waybar/config`:
 		"custom/syncthing"
 	],
 	"custom/syncthing": {
-		"format": "{}",
+		"format": " {}",
 		"return-type": "json",
 		"tooltip": true,
 		"exec": "waybar-syncthing --api-key YOUR_KEY_HERE"

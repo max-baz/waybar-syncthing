@@ -142,7 +142,7 @@ impl Runner {
                 folders
                     .iter()
                     .map(|(_, (completion, need_bytes))| {
-                        format!(" {}%/{}", completion, need_bytes)
+                        format!("{}%/{}", completion, need_bytes)
                     })
                     .collect::<Vec<_>>()
             })
