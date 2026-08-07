@@ -1,7 +1,14 @@
-use crate::api_client::ApiClient;
+use crate::{api_client::ApiClient, args::Args};
 use anyhow::Result;
 use serde::Deserialize;
 use std::{collections::HashMap, fmt};
+
+const DONE_SYM: &str = "";
+
+#[derive(Debug)]
+struct Config {
+    hide_done: bool,
+}
 
 #[derive(Debug)]
 pub struct Runner {
@@ -10,16 +17,20 @@ pub struct Runner {
     folders: HashMap<FolderID, FolderName>,
     pending: HashMap<DeviceID, HashMap<FolderID, (ProgressPct, NeedBytes)>>,
     since: u64,
+    config: Config,
 }
 
 impl Runner {
-    pub fn new(client: ApiClient) -> Self {
+    pub fn new(client: ApiClient, args: &Args) -> Self {
         Self {
             client,
             devices: HashMap::new(),
             folders: HashMap::new(),
             pending: HashMap::new(),
             since: 0,
+            config: Config {
+                hide_done: args.hide_done,
+            },
         }
     }
 
@@ -141,13 +152,25 @@ impl Runner {
             .flat_map(|(_, folders)| {
                 folders
                     .iter()
-                    .map(|(_, (completion, need_bytes))| {
-                        format!("{}%/{}", completion, need_bytes)
-                    })
+                    .map(|(_, (completion, need_bytes))| format!("{}%/{}", completion, need_bytes))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
             .join(" | ");
+
+        if text.is_empty() {
+            if self.config.hide_done {
+                return;
+            }
+
+            println!(
+                "{}",
+                serde_json::json!({
+                    "text": format!("{DONE_SYM}"),
+                })
+            );
+            return;
+        }
 
         let tooltip = self
             .pending
