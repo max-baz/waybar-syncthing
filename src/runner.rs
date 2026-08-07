@@ -147,17 +147,7 @@ impl Runner {
     }
 
     fn print_status(&self) {
-        let text = self
-            .pending
-            .iter()
-            .flat_map(|(_, folders)| {
-                folders
-                    .iter()
-                    .map(|(_, (completion, need_bytes))| format!("{}%/{}", completion, need_bytes))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-            .join(" | ");
+        let text = self.format_pending_text();
 
         if text.is_empty() {
             if self.config.hide_done {
@@ -174,8 +164,29 @@ impl Runner {
             return;
         }
 
-        let tooltip = self
-            .pending
+        println!(
+            "{}",
+            serde_json::json!({
+                "text": text,
+                "tooltip": self.format_pending_tooltip(),
+                "class": CSS_CLASS
+            })
+        );
+    }
+    fn format_pending_text(&self) -> String {
+        self.pending
+            .iter()
+            .flat_map(|(_, folders)| {
+                folders
+                    .iter()
+                    .map(|(_, (completion, need_bytes))| format!("{}%/{}", completion, need_bytes))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+    fn format_pending_tooltip(&self) -> String {
+        self.pending
             .iter()
             .flat_map(|(device, folders)| {
                 let device_name = self
@@ -203,16 +214,7 @@ impl Runner {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
-            .join("\n");
-
-        println!(
-            "{}",
-            serde_json::json!({
-                "text": text,
-                "tooltip": tooltip,
-                "class": CSS_CLASS
-            })
-        );
+            .join("\n")
     }
 }
 
