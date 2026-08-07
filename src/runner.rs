@@ -9,6 +9,7 @@ const CSS_CLASS: &str = "waybar-syncthing";
 #[derive(Debug)]
 struct Config {
     hide_done: bool,
+    merge_progress: bool,
 }
 
 #[derive(Debug)]
@@ -31,6 +32,7 @@ impl Runner {
             since: 0,
             config: Config {
                 hide_done: args.hide_done,
+                merge_progress: args.merge_progress,
             },
         }
     }
@@ -147,7 +149,11 @@ impl Runner {
     }
 
     fn print_status(&self) {
-        let text = self.format_pending_text();
+        let text = if self.config.merge_progress {
+            self.format_pending_text_merged()
+        } else {
+            self.format_pending_text()
+        };
 
         if text.is_empty() {
             if self.config.hide_done {
@@ -175,15 +181,37 @@ impl Runner {
     }
     fn format_pending_text(&self) -> String {
         self.pending
-            .iter()
-            .flat_map(|(_, folders)| {
+            .values()
+            .flat_map(|folders| {
                 folders
                     .iter()
-                    .map(|(_, (completion, need_bytes))| format!("{}%/{}", completion, need_bytes))
+                    .map(|(_, (completion, need_bytes))| format!("{completion}%/{need_bytes}"))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
             .join(" | ")
+    }
+    fn format_pending_text_merged(&self) -> String {
+        // arithmetic mean
+        let (completion_count, completion) = self
+            .pending
+            .values()
+            .flat_map(|folders| folders.iter().map(|(_, (completion, _))| *completion))
+            .fold((0, ProgressPct(0.0)), |(count, prev), new| {
+                (count + 1, ProgressPct(prev.0 + new.0))
+            });
+        if completion_count == 0 {
+            return "".to_string();
+        }
+        let completion = ProgressPct(completion.0 / completion_count as f64);
+
+        let need_bytes = self
+            .pending
+            .values()
+            .flat_map(|folders| folders.iter().map(|(_, (_, need_bytes))| *need_bytes))
+            .fold(NeedBytes(0), |a, b| NeedBytes(a.0 + b.0));
+
+        format!("{completion}%/{need_bytes}")
     }
     fn format_pending_tooltip(&self) -> String {
         self.pending
