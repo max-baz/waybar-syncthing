@@ -156,14 +156,10 @@ impl Runner {
         };
 
         if text.is_empty() {
-            if self.config.hide_done {
-                return;
-            }
-
             println!(
                 "{}",
                 serde_json::json!({
-                    "text": format!("{DONE_SYM}"),
+                    "text": if self.config.hide_done { "" } else { DONE_SYM },
                     "class": [CSS_CLASS, "done"]
                 })
             );
