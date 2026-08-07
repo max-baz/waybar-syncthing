@@ -330,12 +330,6 @@ struct SystemConfigResponseFolder {
     label: FolderName,
 }
 
-#[derive(Deserialize, Debug)]
-enum EventsResponseType {
-    FolderCompletion,
-    DeviceDisconnected,
-}
-
 type EventsResponse = Vec<EventsResponseEntry>;
 
 #[derive(Deserialize, Debug)]
