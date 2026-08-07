@@ -21,3 +21,17 @@ After installing, add this to `~/.config/waybar/config`:
 	}
 }
 ```
+
+Customize appearance in `~/.config/waybar/style.css`:
+
+```css
+.waybar-syncthing {
+	/* common styles */
+}
+.waybar-syncthing:not(.done) {
+	/* styles when sync is not ended */
+}
+.waybar-syncthing.done {
+	/* styles when sync is ended */
+}
+```
