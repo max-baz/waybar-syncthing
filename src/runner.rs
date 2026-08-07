@@ -278,29 +278,25 @@ struct NeedBytes(u64);
 
 impl fmt::Display for NeedBytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const BYTES_IN_KIB: u64 = 1024;
         const BYTES_IN_MIB: u64 = 1024 * 1024;
         const BYTES_IN_GIB: u64 = 1024 * 1024 * 1024;
 
-        let format_number = |value: f64| {
-            if value.fract() == 0.0 {
+        let mut format_number = |mult: u64, suffix: &str| {
+            let value = self.0 as f64 / mult as f64;
+            let s = if value.fract() == 0.0 {
                 format!("{:.0}", value)
             } else {
                 format!("{:.2}", value)
-            }
+            };
+            write!(f, "{s} {suffix}")
         };
 
-        if self.0 >= BYTES_IN_GIB {
-            write!(
-                f,
-                "{} GiB",
-                format_number(self.0 as f64 / BYTES_IN_GIB as f64)
-            )
-        } else {
-            write!(
-                f,
-                "{} MiB",
-                format_number(self.0 as f64 / BYTES_IN_MIB as f64)
-            )
+        match self.0 {
+            ..BYTES_IN_KIB => format_number(1, "B"),
+            BYTES_IN_KIB..BYTES_IN_MIB => format_number(BYTES_IN_KIB, "KiB"),
+            BYTES_IN_MIB..BYTES_IN_GIB => format_number(BYTES_IN_MIB, "MiB"),
+            BYTES_IN_GIB.. => format_number(BYTES_IN_GIB, "GiB"),
         }
     }
 }
