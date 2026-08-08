@@ -82,11 +82,10 @@ impl Runner {
             }
         });
 
-        self.clear_if_complete();
-
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
         self.refresh_connected_devices()?;
+        self.clear_if_complete();
 
         Ok(())
     }
