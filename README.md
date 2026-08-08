@@ -31,13 +31,13 @@ Available CLI options:
 Customize appearance in `~/.config/waybar/style.css`:
 
 ```css
-.waybar-syncthing {
+#custom-syncthing {
 	/* common styles */
 }
-.waybar-syncthing:not(.done) {
+#custom-syncthing:not(.done) {
 	/* styles when sync is not ended */
 }
-.waybar-syncthing.done {
+#custom-syncthing.done {
 	/* styles when sync is ended */
 }
 ```

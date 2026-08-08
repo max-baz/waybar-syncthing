@@ -4,7 +4,6 @@ use serde::Deserialize;
 use std::{collections::HashMap, fmt};
 
 const DONE_SYM: &str = "";
-const CSS_CLASS: &str = "waybar-syncthing";
 
 #[derive(Debug)]
 struct Config {
@@ -153,7 +152,7 @@ impl Runner {
                 "{}",
                 serde_json::json!({
                     "text": if self.config.hide_done { "" } else { DONE_SYM },
-                    "class": [CSS_CLASS, "done"]
+                    "class": "done"
                 })
             );
             return;
@@ -164,7 +163,6 @@ impl Runner {
             serde_json::json!({
                 "text": text,
                 "tooltip": self.format_pending_tooltip(),
-                "class": CSS_CLASS
             })
         );
     }
