@@ -153,6 +153,7 @@ impl Runner {
                 "text": text,
                 "tooltip": self.format_pending_tooltip(),
                 "alt": "progress",
+                "class": "progress",
             })
         );
     }

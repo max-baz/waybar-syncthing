@@ -14,11 +14,11 @@ After installing, add this to `~/.config/waybar/config`:
 		"custom/syncthing"
 	],
 	"custom/syncthing": {
-		"format": "{icon} {text}",
+		"format": "{icon}{text}",
 		"format-icons": {
-			"progress": "",
+			"progress": " ",
 			// to hide module when done, remove this line
-			"done": "  "
+			"done": "   "
 		},
 		"return-type": "json",
 		"tooltip": true,
@@ -38,8 +38,8 @@ Customize appearance in `~/.config/waybar/style.css`:
 #custom-syncthing {
 	/* common styles */
 }
-#custom-syncthing:not(.done) {
-	/* styles when sync is not ended */
+#custom-syncthing.progress {
+	/* styles when sync is in progress */
 }
 #custom-syncthing.done {
 	/* styles when sync is ended */
