@@ -1,6 +1,6 @@
 # waybar-syncthing
 
-Syncthing module for [waybar](https://github.com/Alexays/Waybar)
+Syncthing module for [Waybar](https://github.com/Alexays/Waybar).
 
 ## Usage
 
@@ -22,7 +22,7 @@ After installing, add this to `~/.config/waybar/config`:
 		},
 		"return-type": "json",
 		"tooltip": true,
-		"exec": "waybar-syncthing --api-key YOUR_KEY_HERE"
+		"exec": "waybar-syncthing --api-key /path/to/api-key-file"
 	}
 }
 ```
@@ -30,7 +30,7 @@ After installing, add this to `~/.config/waybar/config`:
 Available CLI options:
 
 - `--api-key` - key itself or path to file with key
-- `--base-url` - base Syncthing API url
+- `--base-url` - base Syncthing API URL
 
 Customize appearance in `~/.config/waybar/style.css`:
 
@@ -42,6 +42,6 @@ Customize appearance in `~/.config/waybar/style.css`:
 	/* styles when sync is in progress */
 }
 #custom-syncthing.done {
-	/* styles when sync is ended */
+	/* styles when synchronization is complete */
 }
 ```

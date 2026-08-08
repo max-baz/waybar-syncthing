@@ -8,7 +8,7 @@ pub struct Args {
     #[arg(short, long, required = true, env = "SYNCTHING_API_KEY")]
     pub api_key: String,
 
-    /// Base Syncthing API url
+    /// Base Syncthing API URL
     #[arg(
         short,
         long,

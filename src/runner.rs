@@ -8,7 +8,7 @@ pub struct Runner {
     client: ApiClient,
     devices: HashMap<DeviceID, DeviceName>,
     folders: HashMap<FolderID, FolderName>,
-    pending: HashMap<DeviceID, HashMap<FolderID, (ProgressPct, NeedBytes)>>,
+    pending: HashMap<DeviceID, HashMap<FolderID, PendingStatus>>,
     since: u64,
 }
 
@@ -64,22 +64,17 @@ impl Runner {
                 device,
                 folder,
                 completion,
-                ..
-            } if *completion == ProgressPct(100.) => {
-                self.pending.entry(device.clone()).and_modify(|v| {
-                    v.remove(folder);
-                });
-            }
-            EventsResponseData::FolderCompletion {
-                device,
-                folder,
-                completion,
                 need_bytes,
+                global_bytes,
             } => {
-                self.pending
-                    .entry(device.clone())
-                    .or_default()
-                    .insert(folder.clone(), (*completion, *need_bytes));
+                self.pending.entry(device.clone()).or_default().insert(
+                    folder.clone(),
+                    PendingStatus {
+                        completion: *completion,
+                        need_bytes: *need_bytes,
+                        global_bytes: *global_bytes,
+                    },
+                );
             }
 
             EventsResponseData::DeviceDisconnected { id } => {
@@ -87,11 +82,24 @@ impl Runner {
             }
         });
 
+        self.clear_if_complete();
+
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
         self.refresh_connected_devices()?;
 
         Ok(())
+    }
+
+    fn clear_if_complete(&mut self) {
+        if self
+            .pending
+            .values()
+            .flat_map(HashMap::values)
+            .all(|status| status.completion == ProgressPct(100.0))
+        {
+            self.pending.clear();
+        }
     }
 
     fn refresh_connected_devices(&mut self) -> Result<()> {
@@ -135,7 +143,7 @@ impl Runner {
     }
 
     fn print_status(&self) {
-        let Some(text) = self.format_pending_text_merged() else {
+        let Some(text) = self.format_summary() else {
             println!(
                 "{}",
                 serde_json::json!({
@@ -157,27 +165,32 @@ impl Runner {
             })
         );
     }
-    fn format_pending_text_merged(&self) -> Option<String> {
-        // arithmetic mean
-        let (completion_count, completion) = self
-            .pending
-            .values()
-            .flat_map(|folders| folders.iter().map(|(_, (completion, _))| *completion))
-            .fold((0, ProgressPct(0.0)), |(count, prev), new| {
-                (count + 1, ProgressPct(prev.0 + new.0))
-            });
-        if completion_count == 0 {
+    fn format_summary(&self) -> Option<String> {
+        let mut completion_sum = 0.0;
+        let mut weighted_completion_sum = 0.0;
+        let mut total_bytes = 0_u128;
+        let mut need_bytes = 0_u64;
+        let mut count = 0_u64;
+
+        for status in self.pending.values().flat_map(HashMap::values) {
+            completion_sum += status.completion.0;
+            weighted_completion_sum += status.completion.0 * status.global_bytes.0 as f64;
+            total_bytes += status.global_bytes.0 as u128;
+            need_bytes = need_bytes.saturating_add(status.need_bytes.0);
+            count += 1;
+        }
+
+        if count == 0 {
             return None;
         }
-        let completion = ProgressPct(completion.0 / completion_count as f64);
 
-        let need_bytes = self
-            .pending
-            .values()
-            .flat_map(|folders| folders.iter().map(|(_, (_, need_bytes))| *need_bytes))
-            .fold(NeedBytes(0), |a, b| NeedBytes(a.0 + b.0));
+        let completion = if total_bytes == 0 {
+            ProgressPct(completion_sum / count as f64)
+        } else {
+            ProgressPct(weighted_completion_sum / total_bytes as f64)
+        };
 
-        Some(format!("{completion}%/{need_bytes}"))
+        Some(format!("{completion}%/{}", NeedBytes(need_bytes)))
     }
     fn format_pending_tooltip(&self) -> String {
         self.pending
@@ -190,7 +203,7 @@ impl Runner {
                     .unwrap_or(device.as_str());
                 folders
                     .iter()
-                    .map(|(folder, (completion, need_bytes))| {
+                    .map(|(folder, status)| {
                         let folder_name = self
                             .folders
                             .get(folder)
@@ -201,8 +214,8 @@ impl Runner {
                             "{:<10} {:<10} ({:.0}%, {})",
                             format!("{}:", device_name),
                             folder_name,
-                            completion,
-                            need_bytes
+                            status.completion,
+                            status.need_bytes
                         )
                     })
                     .collect::<Vec<_>>()
@@ -239,8 +252,18 @@ impl fmt::Display for ProgressPct {
     }
 }
 
+#[derive(Debug)]
+struct PendingStatus {
+    completion: ProgressPct,
+    need_bytes: NeedBytes,
+    global_bytes: GlobalBytes,
+}
+
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NeedBytes(u64);
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+struct GlobalBytes(u64);
 
 impl fmt::Display for NeedBytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -333,7 +356,80 @@ enum EventsResponseData {
         completion: ProgressPct,
         #[serde(rename = "needBytes")]
         need_bytes: NeedBytes,
+        #[serde(rename = "globalBytes")]
+        global_bytes: GlobalBytes,
         device: DeviceID,
         folder: FolderID,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::Args;
+
+    fn runner() -> Runner {
+        let args = Args {
+            api_key: "test".to_string(),
+            base_url: "http://localhost".to_string(),
+        };
+        Runner::new(ApiClient::new(&args).unwrap())
+    }
+
+    fn insert_status(
+        runner: &mut Runner,
+        device: &str,
+        folder: &str,
+        completion: f64,
+        need_bytes: u64,
+        global_bytes: u64,
+    ) {
+        runner
+            .pending
+            .entry(DeviceID(device.to_string()))
+            .or_default()
+            .insert(
+                FolderID(folder.to_string()),
+                PendingStatus {
+                    completion: ProgressPct(completion),
+                    need_bytes: NeedBytes(need_bytes),
+                    global_bytes: GlobalBytes(global_bytes),
+                },
+            );
+    }
+
+    #[test]
+    fn summary_calculates_percentage_from_total_bytes() {
+        let mut runner = runner();
+        insert_status(&mut runner, "device", "small", 100.0, 0, 100);
+        insert_status(&mut runner, "device", "large", 0.0, 900, 900);
+
+        assert_eq!(runner.format_summary().as_deref(), Some("10%/900 B"));
+    }
+
+    #[test]
+    fn completed_folders_remain_in_summary_to_prevent_progress_regression() {
+        let mut runner = runner();
+        insert_status(&mut runner, "device", "complete", 100.0, 0, 900);
+        insert_status(&mut runner, "device", "pending", 50.0, 50, 100);
+
+        runner.clear_if_complete();
+        assert_eq!(runner.format_summary().as_deref(), Some("95%/50 B"));
+
+        insert_status(&mut runner, "device", "pending", 60.0, 40, 100);
+        runner.clear_if_complete();
+        assert_eq!(runner.format_summary().as_deref(), Some("96%/40 B"));
+
+        insert_status(&mut runner, "device", "pending", 100.0, 0, 100);
+        runner.clear_if_complete();
+        assert!(runner.pending.is_empty());
+    }
+
+    #[test]
+    fn zero_byte_summary_uses_reported_completion() {
+        let mut runner = runner();
+        insert_status(&mut runner, "device", "empty", 75.0, 0, 0);
+
+        assert_eq!(runner.format_summary().as_deref(), Some("75%/0 B"));
+    }
 }
