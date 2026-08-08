@@ -9,7 +9,6 @@ const CSS_CLASS: &str = "waybar-syncthing";
 #[derive(Debug)]
 struct Config {
     hide_done: bool,
-    merge_progress: bool,
 }
 
 #[derive(Debug)]
@@ -32,7 +31,6 @@ impl Runner {
             since: 0,
             config: Config {
                 hide_done: args.hide_done,
-                merge_progress: args.merge_progress,
             },
         }
     }
@@ -149,12 +147,7 @@ impl Runner {
     }
 
     fn print_status(&self) {
-        let text = if self.config.merge_progress {
-            self.format_pending_text_merged()
-        } else {
-            self.format_pending_text()
-        };
-
+        let text = self.format_pending_text_merged();
         if text.is_empty() {
             println!(
                 "{}",
@@ -174,18 +167,6 @@ impl Runner {
                 "class": CSS_CLASS
             })
         );
-    }
-    fn format_pending_text(&self) -> String {
-        self.pending
-            .values()
-            .flat_map(|folders| {
-                folders
-                    .iter()
-                    .map(|(_, (completion, need_bytes))| format!("{completion}%/{need_bytes}"))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-            .join(" | ")
     }
     fn format_pending_text_merged(&self) -> String {
         // arithmetic mean

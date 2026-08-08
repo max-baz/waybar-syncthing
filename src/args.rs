@@ -17,10 +17,6 @@ pub struct Args {
     )]
     pub base_url: String,
 
-    /// Show progress from different devices as one entry
-    #[arg(long)]
-    pub merge_progress: bool,
-
     /// Hide status when all devices are in sync
     #[arg(long)]
     pub hide_done: bool,
