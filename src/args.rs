@@ -4,9 +4,11 @@ use std::{fs, path::Path};
 
 #[derive(Parser, Debug)]
 pub struct Args {
+    /// Key or path to file with key
     #[arg(short, long, required = true, env = "SYNCTHING_API_KEY")]
     pub api_key: String,
 
+    /// Base Syncthing API URL
     #[arg(
         short,
         long,
