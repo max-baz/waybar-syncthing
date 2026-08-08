@@ -135,8 +135,7 @@ impl Runner {
     }
 
     fn print_status(&self) {
-        let text = self.format_pending_text_merged();
-        if text.is_empty() {
+        let Some(text) = self.format_pending_text_merged() else {
             println!(
                 "{}",
                 serde_json::json!({
@@ -146,7 +145,7 @@ impl Runner {
                 })
             );
             return;
-        }
+        };
 
         println!(
             "{}",
@@ -157,7 +156,7 @@ impl Runner {
             })
         );
     }
-    fn format_pending_text_merged(&self) -> String {
+    fn format_pending_text_merged(&self) -> Option<String> {
         // arithmetic mean
         let (completion_count, completion) = self
             .pending
@@ -167,7 +166,7 @@ impl Runner {
                 (count + 1, ProgressPct(prev.0 + new.0))
             });
         if completion_count == 0 {
-            return "".to_string();
+            return None;
         }
         let completion = ProgressPct(completion.0 / completion_count as f64);
 
@@ -177,7 +176,7 @@ impl Runner {
             .flat_map(|folders| folders.iter().map(|(_, (_, need_bytes))| *need_bytes))
             .fold(NeedBytes(0), |a, b| NeedBytes(a.0 + b.0));
 
-        format!("{completion}%/{need_bytes}")
+        Some(format!("{completion}%/{need_bytes}"))
     }
     fn format_pending_tooltip(&self) -> String {
         self.pending
