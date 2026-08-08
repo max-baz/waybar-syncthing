@@ -16,7 +16,7 @@ After installing, add this to `~/.config/waybar/config`:
 	"custom/syncthing": {
 		"format": "{icon} {text}",
 		"format-icons": {
-			"sync": "",
+			"progress": "",
 			// to hide module when done, remove this line
 			"done": "  "
 		},
