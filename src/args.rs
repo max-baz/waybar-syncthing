@@ -16,10 +16,6 @@ pub struct Args {
         env = "SYNCTHING_BASE_URL"
     )]
     pub base_url: String,
-
-    /// Hide status when all devices are in sync
-    #[arg(long)]
-    pub hide_done: bool,
 }
 
 impl Args {

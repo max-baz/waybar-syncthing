@@ -1,14 +1,7 @@
-use crate::{api_client::ApiClient, args::Args};
+use crate::api_client::ApiClient;
 use anyhow::Result;
 use serde::Deserialize;
 use std::{collections::HashMap, fmt};
-
-const DONE_SYM: &str = "";
-
-#[derive(Debug)]
-struct Config {
-    hide_done: bool,
-}
 
 #[derive(Debug)]
 pub struct Runner {
@@ -17,20 +10,16 @@ pub struct Runner {
     folders: HashMap<FolderID, FolderName>,
     pending: HashMap<DeviceID, HashMap<FolderID, (ProgressPct, NeedBytes)>>,
     since: u64,
-    config: Config,
 }
 
 impl Runner {
-    pub fn new(client: ApiClient, args: &Args) -> Self {
+    pub fn new(client: ApiClient) -> Self {
         Self {
             client,
             devices: HashMap::new(),
             folders: HashMap::new(),
             pending: HashMap::new(),
             since: 0,
-            config: Config {
-                hide_done: args.hide_done,
-            },
         }
     }
 
@@ -151,8 +140,9 @@ impl Runner {
             println!(
                 "{}",
                 serde_json::json!({
-                    "text": if self.config.hide_done { "" } else { DONE_SYM },
-                    "class": "done"
+                    // icon name from format-icons
+                    "alt": "done",
+                    "class": "done",
                 })
             );
             return;
@@ -163,6 +153,7 @@ impl Runner {
             serde_json::json!({
                 "text": text,
                 "tooltip": self.format_pending_tooltip(),
+                "alt": "progress",
             })
         );
     }
