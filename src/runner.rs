@@ -1,12 +1,16 @@
 use crate::api_client::ApiClient;
 use anyhow::Result;
 use serde::Deserialize;
-use std::{collections::HashMap, fmt};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+};
 
 #[derive(Debug)]
 pub struct Runner {
     client: ApiClient,
     devices: HashMap<DeviceID, DeviceName>,
+    connected_devices: HashSet<DeviceID>,
     folders: HashMap<FolderID, FolderName>,
     pending: HashMap<DeviceID, HashMap<FolderID, PendingStatus>>,
     since: u64,
@@ -17,6 +21,7 @@ impl Runner {
         Self {
             client,
             devices: HashMap::new(),
+            connected_devices: HashSet::new(),
             folders: HashMap::new(),
             pending: HashMap::new(),
             since: 0,
@@ -34,7 +39,7 @@ impl Runner {
         let response = self
             .client
             .get(&format!(
-                "rest/events?since={}&events=FolderCompletion,DeviceDisconnected",
+                "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
                 self.since
             ))?
             .json::<EventsResponse>()?;
@@ -76,9 +81,12 @@ impl Runner {
                     },
                 );
             }
-
+            EventsResponseData::DeviceConnected { id } => {
+                self.connected_devices.insert(id.clone());
+            }
             EventsResponseData::DeviceDisconnected { id } => {
                 self.pending.remove(id);
+                self.connected_devices.remove(id);
             }
         });
 
@@ -115,6 +123,13 @@ impl Runner {
                 self.pending.remove(id);
             });
 
+        self.connected_devices = response
+            .connections
+            .into_iter()
+            .filter(|(_, v)| v.connected)
+            .map(|(id, _)| id)
+            .collect();
+
         Ok(())
     }
 
@@ -146,6 +161,7 @@ impl Runner {
             println!(
                 "{}",
                 serde_json::json!({
+                    "tooltip": self.format_done_tooltip(),
                     // icon name from format-icons
                     "alt": "done",
                     "class": "done",
@@ -219,6 +235,14 @@ impl Runner {
                     })
                     .collect::<Vec<_>>()
             })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn format_done_tooltip(&self) -> String {
+        self.connected_devices
+            .iter()
+            .filter_map(|id| self.devices.get(id))
+            .map(|name| format!("{:<10} synced", format!("{}:", name.0)))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -348,6 +372,9 @@ impl FolderName {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", content = "data")]
 enum EventsResponseData {
+    DeviceConnected {
+        id: DeviceID,
+    },
     DeviceDisconnected {
         id: DeviceID,
     },
