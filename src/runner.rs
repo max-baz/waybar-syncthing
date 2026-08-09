@@ -29,6 +29,10 @@ impl Runner {
     }
 
     pub fn main_loop(&mut self) -> Result<()> {
+        self.refresh_connected_devices()?;
+        self.refresh_devices_and_folders()?;
+        self.print_status();
+
         loop {
             self.get_events()?;
             self.print_status();
@@ -81,18 +85,22 @@ impl Runner {
                     },
                 );
             }
-            EventsResponseData::DeviceConnected { id } => {
-                self.connected_devices.insert(id.clone());
-            }
             EventsResponseData::DeviceDisconnected { id } => {
                 self.pending.remove(id);
-                self.connected_devices.remove(id);
             }
+            _ => {}
         });
 
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
         self.refresh_connected_devices()?;
+        if self
+            .connected_devices
+            .iter()
+            .any(|id| !self.devices.contains_key(id))
+        {
+            self.refresh_devices_and_folders()?;
+        }
         self.clear_if_complete();
 
         Ok(())
@@ -161,7 +169,7 @@ impl Runner {
             println!(
                 "{}",
                 serde_json::json!({
-                    "tooltip": self.format_done_tooltip(),
+                    "tooltip": self.format_tooltip(),
                     // icon name from format-icons
                     "alt": "done",
                     "class": "done",
@@ -174,7 +182,7 @@ impl Runner {
             "{}",
             serde_json::json!({
                 "text": text,
-                "tooltip": self.format_pending_tooltip(),
+                "tooltip": self.format_tooltip(),
                 "alt": "progress",
                 "class": "progress",
             })
@@ -207,8 +215,8 @@ impl Runner {
 
         Some(format!("{completion}%/{}", NeedBytes(need_bytes)))
     }
-    fn format_pending_tooltip(&self) -> String {
-        let mut statuses = self
+    fn format_tooltip(&self) -> String {
+        let mut details = self
             .pending
             .iter()
             .flat_map(|(device, folders)| {
@@ -217,49 +225,57 @@ impl Runner {
                     .get(device)
                     .map(|name| name.as_str())
                     .unwrap_or(device.as_str());
-                let detailed = folders
-                    .iter()
-                    .filter_map(|(folder, status)| {
-                        let folder_name = self
-                            .folders
-                            .get(folder)
-                            .map(|name| name.as_str())
-                            .unwrap_or(folder.as_str());
+                let device_label = format!("{device_name}:");
+                folders.iter().filter_map(move |(folder, status)| {
+                    // hide line when 100% completion
+                    if status.completion.0 == 100.0 {
+                        return None;
+                    }
 
-                        // hide line when 100% completion
-                        if status.completion.0 == 100.0 {
-                            return None;
-                        }
+                    let folder_name = self
+                        .folders
+                        .get(folder)
+                        .map(|name| name.as_str())
+                        .unwrap_or(folder.as_str());
 
-                        Some(format!(
-                            "{:<10} {:<10} ({:.0}%, {})",
-                            format!("{}:", device_name),
-                            folder_name,
-                            status.completion,
-                            status.need_bytes,
-                        ))
-                    })
-                    .collect::<Vec<_>>();
-
-                if detailed.is_empty() {
-                    vec![format!("{:<10} synced", format!("{}:", device_name))]
-                } else {
-                    detailed
-                }
+                    Some(format!(
+                        "{device_label:<10} {folder_name:<10} ({:.0}%, {})",
+                        status.completion, status.need_bytes,
+                    ))
+                })
             })
             .collect::<Vec<_>>();
-        statuses.sort_unstable();
-        statuses.join("\n")
-    }
-    fn format_done_tooltip(&self) -> String {
-        let mut names = self
+        details.sort_unstable();
+
+        let mut devices = self
             .connected_devices
             .iter()
-            .filter_map(|id| self.devices.get(id))
-            .map(|name| format!("{:<10} synced", format!("{}:", name.0)))
+            .map(|id| {
+                let name = self
+                    .devices
+                    .get(id)
+                    .map(|name| name.as_str())
+                    .unwrap_or(id.as_str());
+                let syncing = self.pending.get(id).is_some_and(|folders| {
+                    folders.values().any(|status| status.completion.0 != 100.0)
+                });
+                let status = if syncing { "syncing" } else { "synced" };
+                let device_label = format!("{name}:");
+                format!("{device_label:<10} {status}")
+            })
             .collect::<Vec<_>>();
-        names.sort_unstable();
-        names.join("\n")
+        devices.sort_unstable();
+
+        let device_status = if devices.is_empty() {
+            "No connected devices".to_string()
+        } else {
+            devices.join("\n")
+        };
+        if details.is_empty() {
+            return device_status;
+        }
+
+        format!("{}\n\n{device_status}", details.join("\n"))
     }
 }
 
@@ -387,9 +403,7 @@ impl FolderName {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", content = "data")]
 enum EventsResponseData {
-    DeviceConnected {
-        id: DeviceID,
-    },
+    DeviceConnected {},
     DeviceDisconnected {
         id: DeviceID,
     },
@@ -472,5 +486,65 @@ mod tests {
         insert_status(&mut runner, "device", "empty", 75.0, 0, 0);
 
         assert_eq!(runner.format_summary().as_deref(), Some("75%/0 B"));
+    }
+
+    #[test]
+    fn tooltip_shows_pending_details_and_status_for_every_connected_device() {
+        let mut runner = runner();
+        runner.devices.insert(
+            DeviceID("laptop-id".to_string()),
+            DeviceName("laptop".to_string()),
+        );
+        runner.devices.insert(
+            DeviceID("desktop-id".to_string()),
+            DeviceName("desktop".to_string()),
+        );
+        runner.folders.insert(
+            FolderID("photos-id".to_string()),
+            FolderName("photos".to_string()),
+        );
+        runner
+            .connected_devices
+            .insert(DeviceID("laptop-id".to_string()));
+        runner
+            .connected_devices
+            .insert(DeviceID("desktop-id".to_string()));
+        insert_status(&mut runner, "laptop-id", "photos-id", 42.0, 1024, 2048);
+        insert_status(&mut runner, "desktop-id", "archive-id", 100.0, 0, 2048);
+
+        assert_eq!(
+            runner.format_tooltip(),
+            "laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    syncing"
+        );
+    }
+
+    #[test]
+    fn tooltip_uses_device_id_when_name_is_not_loaded() {
+        let mut runner = runner();
+        runner
+            .connected_devices
+            .insert(DeviceID("device-id".to_string()));
+
+        assert_eq!(runner.format_tooltip(), "device-id: synced");
+    }
+
+    #[test]
+    fn tooltip_explains_when_no_devices_are_connected() {
+        assert_eq!(runner().format_tooltip(), "No connected devices");
+    }
+
+    #[test]
+    fn device_connected_event_accepts_ignored_payload() {
+        let event = serde_json::from_value::<EventsResponseEntry>(serde_json::json!({
+            "id": 1,
+            "type": "DeviceConnected",
+            "data": {
+                "id": "device-id",
+                "addr": "127.0.0.1:22000"
+            }
+        }))
+        .unwrap();
+
+        assert!(matches!(event.data, EventsResponseData::DeviceConnected {}));
     }
 }
