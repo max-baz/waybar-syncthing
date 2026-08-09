@@ -208,7 +208,8 @@ impl Runner {
         Some(format!("{completion}%/{}", NeedBytes(need_bytes)))
     }
     fn format_pending_tooltip(&self) -> String {
-        self.pending
+        let mut statuses = self
+            .pending
             .iter()
             .flat_map(|(device, folders)| {
                 let device_name = self
@@ -235,16 +236,19 @@ impl Runner {
                     })
                     .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect::<Vec<_>>();
+        statuses.sort_unstable();
+        statuses.join("\n")
     }
     fn format_done_tooltip(&self) -> String {
-        self.connected_devices
+        let mut names = self
+            .connected_devices
             .iter()
             .filter_map(|id| self.devices.get(id))
             .map(|name| format!("{:<10} synced", format!("{}:", name.0)))
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        names.join("\n")
     }
 }
 
