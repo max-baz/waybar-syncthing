@@ -215,26 +215,37 @@ impl Runner {
                 let device_name = self
                     .devices
                     .get(device)
-                    .map(|v| v.as_str())
+                    .map(|name| name.as_str())
                     .unwrap_or(device.as_str());
-                folders
+                let detailed = folders
                     .iter()
-                    .map(|(folder, status)| {
+                    .filter_map(|(folder, status)| {
                         let folder_name = self
                             .folders
                             .get(folder)
-                            .map(|v| v.as_str())
+                            .map(|name| name.as_str())
                             .unwrap_or(folder.as_str());
 
-                        format!(
+                        // hide line when 100% completion
+                        if status.completion.0 == 100.0 {
+                            return None;
+                        }
+
+                        Some(format!(
                             "{:<10} {:<10} ({:.0}%, {})",
                             format!("{}:", device_name),
                             folder_name,
                             status.completion,
-                            status.need_bytes
-                        )
+                            status.need_bytes,
+                        ))
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+
+                if detailed.is_empty() {
+                    vec![format!("{:<10} synced", format!("{}:", device_name))]
+                } else {
+                    detailed
+                }
             })
             .collect::<Vec<_>>();
         statuses.sort_unstable();
