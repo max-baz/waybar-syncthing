@@ -33,9 +33,7 @@ impl Runner {
     }
 
     pub fn main_loop(&mut self) -> ! {
-        self.refresh_connected_devices();
-        self.refresh_devices_and_folders();
-        if !self.offline {
+        if self.refresh_connected_devices() && self.refresh_devices_and_folders() {
             self.print_status();
         }
 
@@ -52,31 +50,25 @@ impl Runner {
         }
     }
 
-    fn get<T: DeserializeOwned>(&mut self, url: &str) -> Result<T, ()> {
-        match self.client.get(url) {
-            Ok(r) => match r.json::<T>() {
-                Ok(r) => {
-                    self.offline = false;
-                    return Ok(r);
-                }
-                Err(e) => self.offline_on_error(e),
-            },
-            Err(e) => self.offline_on_error(e),
+    fn get<T: DeserializeOwned>(&mut self, url: &str) -> Option<T> {
+        match self.client.get(url).and_then(|response| response.json()) {
+            Ok(response) => Some(response),
+            Err(error) => {
+                self.offline_on_error(error);
+                None
+            }
         }
-        Err(())
     }
 
     fn wait_online(&mut self) {
-        // if pass "events=Starting", request it waiting something, so requesting here any event
-        let _ = self.get::<serde_json::Value>("rest/events?since=0&limit=1");
-        if !self.offline {
-            // show "disconnected" status
+        if self.refresh_connected_devices() && self.refresh_devices_and_folders() {
+            self.offline = false;
             self.print_status();
         }
     }
 
     fn get_events(&mut self) {
-        let Ok(response) = self.get::<EventsResponse>(&format!(
+        let Some(response) = self.get::<EventsResponse>(&format!(
             "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
             self.since
         )) else {
@@ -99,8 +91,8 @@ impl Runner {
             })
             .any(|item| !self.folders.contains_key(item));
 
-        if need_device_refresh || need_folder_refresh {
-            self.refresh_devices_and_folders();
+        if (need_device_refresh || need_folder_refresh) && !self.refresh_devices_and_folders() {
+            return;
         }
 
         response.iter().for_each(|entry| match &entry.data {
@@ -120,9 +112,7 @@ impl Runner {
                     },
                 );
             }
-            EventsResponseData::DeviceConnected {} => {
-                // devices are refreshed below
-            }
+            EventsResponseData::DeviceConnected {} => {}
             EventsResponseData::DeviceDisconnected { id } => {
                 self.pending.remove(id);
             }
@@ -130,13 +120,16 @@ impl Runner {
 
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
-        self.refresh_connected_devices();
+        if !self.refresh_connected_devices() {
+            return;
+        }
         if self
             .connected_devices
             .iter()
             .any(|id| !self.devices.contains_key(id))
+            && !self.refresh_devices_and_folders()
         {
-            self.refresh_devices_and_folders();
+            return;
         }
         self.clear_if_complete();
     }
@@ -152,9 +145,10 @@ impl Runner {
         }
     }
 
-    fn refresh_connected_devices(&mut self) {
-        let Ok(response) = self.get::<SystemConnectionsResponse>("rest/system/connections") else {
-            return;
+    fn refresh_connected_devices(&mut self) -> bool {
+        let Some(response) = self.get::<SystemConnectionsResponse>("rest/system/connections")
+        else {
+            return false;
         };
 
         response
@@ -171,13 +165,15 @@ impl Runner {
             .filter(|(_, v)| v.connected)
             .map(|(id, _)| id)
             .collect();
+
+        true
     }
 
-    fn refresh_devices_and_folders(&mut self) {
+    fn refresh_devices_and_folders(&mut self) -> bool {
         log::debug!("Refreshing devices...");
 
-        let Ok(response) = self.get::<SystemConfigResponse>("rest/system/config") else {
-            return;
+        let Some(response) = self.get::<SystemConfigResponse>("rest/system/config") else {
+            return false;
         };
 
         self.devices = response
@@ -191,6 +187,8 @@ impl Runner {
             .into_iter()
             .map(|entry| (entry.id, entry.label))
             .collect();
+
+        true
     }
 
     fn offline_on_error(&mut self, e: reqwest::Error) {
@@ -198,7 +196,7 @@ impl Runner {
             return;
         }
 
-        eprintln!("failed to send api request, setting offline status, error: {e}");
+        eprintln!("Syncthing API request failed; setting offline status: {e}");
         println!(
             "{}",
             serde_json::json!({
@@ -486,12 +484,16 @@ mod tests {
     use super::*;
     use crate::args::Args;
 
-    fn runner() -> Runner {
+    fn runner_with_base_url(base_url: &str) -> Runner {
         let args = Args {
             api_key: "test".to_string(),
-            base_url: "http://localhost".to_string(),
+            base_url: base_url.to_string(),
         };
         Runner::new(ApiClient::new(&args).unwrap())
+    }
+
+    fn runner() -> Runner {
+        runner_with_base_url("http://localhost")
     }
 
     fn insert_status(
@@ -595,8 +597,24 @@ mod tests {
     }
 
     #[test]
-    fn tooltip_explains_when_no_devices_are_connected() {
+    fn tooltip_is_absent_when_no_devices_are_connected() {
         assert_eq!(runner().format_devices_info_tooltip(), None);
+    }
+
+    #[test]
+    fn api_error_sets_offline_and_discards_stale_status() {
+        let mut runner = runner_with_base_url("not a URL");
+        runner
+            .connected_devices
+            .insert(DeviceID("device-id".to_string()));
+        insert_status(&mut runner, "device-id", "folder-id", 42.0, 100, 200);
+        runner.since = 10;
+
+        assert!(!runner.refresh_connected_devices());
+        assert!(runner.offline);
+        assert_eq!(runner.since, 0);
+        assert!(runner.connected_devices.is_empty());
+        assert!(runner.pending.is_empty());
     }
 
     #[test]

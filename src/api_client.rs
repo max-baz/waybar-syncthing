@@ -22,7 +22,8 @@ impl ApiClient {
     pub fn get(&self, path: &str) -> Result<Response, reqwest::Error> {
         self.client
             .get(format!("{}/{}", self.base_url, path))
-            .send()
+            .send()?
+            .error_for_status()
     }
 
     fn build_client(args: &Args) -> Result<Client> {
