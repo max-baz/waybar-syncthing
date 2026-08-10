@@ -1,5 +1,4 @@
 use crate::api_client::ApiClient;
-use anyhow::Result;
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -33,9 +32,9 @@ impl Runner {
         }
     }
 
-    pub fn main_loop(&mut self) -> Result<()> {
-        self.refresh_connected_devices()?;
-        self.refresh_devices_and_folders()?;
+    pub fn main_loop(&mut self) -> ! {
+        self.refresh_connected_devices();
+        self.refresh_devices_and_folders();
         if !self.offline {
             self.print_status();
         }
@@ -46,7 +45,7 @@ impl Runner {
                 self.wait_online();
                 continue;
             }
-            self.get_events()?;
+            self.get_events();
             if !self.offline {
                 self.print_status();
             }
@@ -76,12 +75,12 @@ impl Runner {
         }
     }
 
-    fn get_events(&mut self) -> Result<()> {
+    fn get_events(&mut self) {
         let Ok(response) = self.get::<EventsResponse>(&format!(
             "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
             self.since
         )) else {
-            return Ok(());
+            return;
         };
 
         let need_device_refresh = response
@@ -101,7 +100,7 @@ impl Runner {
             .any(|item| !self.folders.contains_key(item));
 
         if need_device_refresh || need_folder_refresh {
-            self.refresh_devices_and_folders()?;
+            self.refresh_devices_and_folders();
         }
 
         response.iter().for_each(|entry| match &entry.data {
@@ -131,17 +130,15 @@ impl Runner {
 
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
-        self.refresh_connected_devices()?;
+        self.refresh_connected_devices();
         if self
             .connected_devices
             .iter()
             .any(|id| !self.devices.contains_key(id))
         {
-            self.refresh_devices_and_folders()?;
+            self.refresh_devices_and_folders();
         }
         self.clear_if_complete();
-
-        Ok(())
     }
 
     fn clear_if_complete(&mut self) {
@@ -155,9 +152,9 @@ impl Runner {
         }
     }
 
-    fn refresh_connected_devices(&mut self) -> Result<()> {
+    fn refresh_connected_devices(&mut self) {
         let Ok(response) = self.get::<SystemConnectionsResponse>("rest/system/connections") else {
-            return Ok(());
+            return;
         };
 
         response
@@ -174,15 +171,13 @@ impl Runner {
             .filter(|(_, v)| v.connected)
             .map(|(id, _)| id)
             .collect();
-
-        Ok(())
     }
 
-    fn refresh_devices_and_folders(&mut self) -> Result<()> {
+    fn refresh_devices_and_folders(&mut self) {
         log::debug!("Refreshing devices...");
 
         let Ok(response) = self.get::<SystemConfigResponse>("rest/system/config") else {
-            return Ok(());
+            return;
         };
 
         self.devices = response
@@ -196,8 +191,6 @@ impl Runner {
             .into_iter()
             .map(|entry| (entry.id, entry.label))
             .collect();
-
-        Ok(())
     }
 
     fn offline_on_error(&mut self, e: reqwest::Error) {
