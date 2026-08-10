@@ -259,7 +259,7 @@ impl Runner {
                 let syncing = self.pending.get(id).is_some_and(|folders| {
                     folders.values().any(|status| status.completion.0 != 100.0)
                 });
-                let status = if syncing { "syncing" } else { "synced" };
+                let status = if syncing { "in progress" } else { "synced" };
                 let device_label = format!("{name}:");
                 format!("{device_label:<10} {status}")
             })
@@ -514,7 +514,7 @@ mod tests {
 
         assert_eq!(
             runner.format_tooltip(),
-            "laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    syncing"
+            "laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    in progress"
         );
     }
 
