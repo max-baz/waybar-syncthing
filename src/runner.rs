@@ -85,10 +85,12 @@ impl Runner {
                     },
                 );
             }
+            EventsResponseData::DeviceConnected {} => {
+                // devices are refreshed below
+            }
             EventsResponseData::DeviceDisconnected { id } => {
                 self.pending.remove(id);
             }
-            _ => {}
         });
 
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
