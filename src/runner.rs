@@ -165,12 +165,24 @@ impl Runner {
     }
 
     fn print_status(&self) {
+        let Some(tooltip) = self.format_devices_info_tooltip() else {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "tooltip": "No connected devices",
+                    // icon name from format-icons
+                    "alt": "disconnected",
+                    "class": "disconnected",
+                })
+            );
+            return;
+        };
+
         let Some(text) = self.format_summary() else {
             println!(
                 "{}",
                 serde_json::json!({
-                    "tooltip": self.format_tooltip(),
-                    // icon name from format-icons
+                    "tooltip": tooltip,
                     "alt": "done",
                     "class": "done",
                 })
@@ -182,7 +194,7 @@ impl Runner {
             "{}",
             serde_json::json!({
                 "text": text,
-                "tooltip": self.format_tooltip(),
+                "tooltip": tooltip,
                 "alt": "progress",
                 "class": "progress",
             })
@@ -215,7 +227,7 @@ impl Runner {
 
         Some(format!("{completion}%/{}", NeedBytes(need_bytes)))
     }
-    fn format_tooltip(&self) -> String {
+    fn format_devices_info_tooltip(&self) -> Option<String> {
         let mut details = self
             .pending
             .iter()
@@ -247,6 +259,10 @@ impl Runner {
             .collect::<Vec<_>>();
         details.sort_unstable();
 
+        if self.connected_devices.is_empty() {
+            return None;
+        }
+
         let mut devices = self
             .connected_devices
             .iter()
@@ -266,16 +282,12 @@ impl Runner {
             .collect::<Vec<_>>();
         devices.sort_unstable();
 
-        let device_status = if devices.is_empty() {
-            "No connected devices".to_string()
-        } else {
-            devices.join("\n")
-        };
+        let device_status = devices.join("\n");
         if details.is_empty() {
-            return device_status;
+            return Some(device_status);
         }
 
-        format!("{}\n\n{device_status}", details.join("\n"))
+        Some(format!("{}\n\n{device_status}", details.join("\n")))
     }
 }
 
@@ -513,8 +525,8 @@ mod tests {
         insert_status(&mut runner, "desktop-id", "archive-id", 100.0, 0, 2048);
 
         assert_eq!(
-            runner.format_tooltip(),
-            "laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    in progress"
+            runner.format_devices_info_tooltip().as_deref(),
+            Some("laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    in progress")
         );
     }
 
@@ -525,12 +537,15 @@ mod tests {
             .connected_devices
             .insert(DeviceID("device-id".to_string()));
 
-        assert_eq!(runner.format_tooltip(), "device-id: synced");
+        assert_eq!(
+            runner.format_devices_info_tooltip().as_deref(),
+            Some("device-id: synced")
+        );
     }
 
     #[test]
     fn tooltip_explains_when_no_devices_are_connected() {
-        assert_eq!(runner().format_tooltip(), "No connected devices");
+        assert_eq!(runner().format_devices_info_tooltip(), None);
     }
 
     #[test]

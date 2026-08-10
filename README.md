@@ -18,7 +18,8 @@ After installing, add this to `~/.config/waybar/config`:
 		"format-icons": {
 			"progress": " ",
 			// to hide module when done, remove this line
-			"done": "   "
+			"done": "   ",
+			"disconnected": "   ",
 		},
 		"return-type": "json",
 		"tooltip": true,
@@ -43,5 +44,8 @@ Customize appearance in `~/.config/waybar/style.css`:
 }
 #custom-syncthing.done {
 	/* styles when synchronization is complete */
+}
+#custom-syncthing.disconnected {
+	/* styles when no devices are connected */
 }
 ```
