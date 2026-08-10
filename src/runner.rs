@@ -1,15 +1,22 @@
 use crate::api_client::ApiClient;
-use anyhow::Result;
-use serde::Deserialize;
-use std::{collections::HashMap, fmt};
+use serde::{de::DeserializeOwned, Deserialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    time::Duration,
+};
+
+const OFFLINE_POLL_TIME: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct Runner {
     client: ApiClient,
     devices: HashMap<DeviceID, DeviceName>,
+    connected_devices: HashSet<DeviceID>,
     folders: HashMap<FolderID, FolderName>,
     pending: HashMap<DeviceID, HashMap<FolderID, PendingStatus>>,
     since: u64,
+    offline: bool,
 }
 
 impl Runner {
@@ -17,27 +24,56 @@ impl Runner {
         Self {
             client,
             devices: HashMap::new(),
+            connected_devices: HashSet::new(),
             folders: HashMap::new(),
             pending: HashMap::new(),
             since: 0,
+            offline: false,
         }
     }
 
-    pub fn main_loop(&mut self) -> Result<()> {
+    pub fn main_loop(&mut self) -> ! {
+        if self.refresh_connected_devices() && self.refresh_devices_and_folders() {
+            self.print_status();
+        }
+
         loop {
-            self.get_events()?;
+            if self.offline {
+                std::thread::sleep(OFFLINE_POLL_TIME);
+                self.wait_online();
+                continue;
+            }
+            self.get_events();
+            if !self.offline {
+                self.print_status();
+            }
+        }
+    }
+
+    fn get<T: DeserializeOwned>(&mut self, url: &str) -> Option<T> {
+        match self.client.get(url).and_then(|response| response.json()) {
+            Ok(response) => Some(response),
+            Err(error) => {
+                self.offline_on_error(error);
+                None
+            }
+        }
+    }
+
+    fn wait_online(&mut self) {
+        if self.refresh_connected_devices() && self.refresh_devices_and_folders() {
+            self.offline = false;
             self.print_status();
         }
     }
 
-    fn get_events(&mut self) -> Result<()> {
-        let response = self
-            .client
-            .get(&format!(
-                "rest/events?since={}&events=FolderCompletion,DeviceDisconnected",
-                self.since
-            ))?
-            .json::<EventsResponse>()?;
+    fn get_events(&mut self) {
+        let Some(response) = self.get::<EventsResponse>(&format!(
+            "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
+            self.since
+        )) else {
+            return;
+        };
 
         let need_device_refresh = response
             .iter()
@@ -55,8 +91,8 @@ impl Runner {
             })
             .any(|item| !self.folders.contains_key(item));
 
-        if need_device_refresh || need_folder_refresh {
-            self.refresh_devices_and_folders()?;
+        if (need_device_refresh || need_folder_refresh) && !self.refresh_devices_and_folders() {
+            return;
         }
 
         response.iter().for_each(|entry| match &entry.data {
@@ -76,7 +112,7 @@ impl Runner {
                     },
                 );
             }
-
+            EventsResponseData::DeviceConnected {} => {}
             EventsResponseData::DeviceDisconnected { id } => {
                 self.pending.remove(id);
             }
@@ -84,10 +120,18 @@ impl Runner {
 
         self.since = response.last().map(|entry| entry.id).unwrap_or(self.since);
 
-        self.refresh_connected_devices()?;
+        if !self.refresh_connected_devices() {
+            return;
+        }
+        if self
+            .connected_devices
+            .iter()
+            .any(|id| !self.devices.contains_key(id))
+            && !self.refresh_devices_and_folders()
+        {
+            return;
+        }
         self.clear_if_complete();
-
-        Ok(())
     }
 
     fn clear_if_complete(&mut self) {
@@ -101,11 +145,11 @@ impl Runner {
         }
     }
 
-    fn refresh_connected_devices(&mut self) -> Result<()> {
-        let response = self
-            .client
-            .get("rest/system/connections")?
-            .json::<SystemConnectionsResponse>()?;
+    fn refresh_connected_devices(&mut self) -> bool {
+        let Some(response) = self.get::<SystemConnectionsResponse>("rest/system/connections")
+        else {
+            return false;
+        };
 
         response
             .connections
@@ -115,16 +159,22 @@ impl Runner {
                 self.pending.remove(id);
             });
 
-        Ok(())
+        self.connected_devices = response
+            .connections
+            .into_iter()
+            .filter(|(_, v)| v.connected)
+            .map(|(id, _)| id)
+            .collect();
+
+        true
     }
 
-    fn refresh_devices_and_folders(&mut self) -> Result<()> {
+    fn refresh_devices_and_folders(&mut self) -> bool {
         log::debug!("Refreshing devices...");
 
-        let response = self
-            .client
-            .get("rest/system/config")?
-            .json::<SystemConfigResponse>()?;
+        let Some(response) = self.get::<SystemConfigResponse>("rest/system/config") else {
+            return false;
+        };
 
         self.devices = response
             .devices
@@ -138,15 +188,50 @@ impl Runner {
             .map(|entry| (entry.id, entry.label))
             .collect();
 
-        Ok(())
+        true
+    }
+
+    fn offline_on_error(&mut self, e: reqwest::Error) {
+        if self.offline {
+            return;
+        }
+
+        eprintln!("Syncthing API request failed; setting offline status: {e}");
+        println!(
+            "{}",
+            serde_json::json!({
+                "tooltip": "Syncthing is offline",
+                "alt": "offline",
+                "class": "offline",
+            })
+        );
+        self.offline = true;
+        self.since = 0;
+        self.devices.clear();
+        self.connected_devices.clear();
+        self.folders.clear();
+        self.pending.clear();
     }
 
     fn print_status(&self) {
+        let Some(tooltip) = self.format_devices_info_tooltip() else {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "tooltip": "No connected devices",
+                    // icon name from format-icons
+                    "alt": "disconnected",
+                    "class": "disconnected",
+                })
+            );
+            return;
+        };
+
         let Some(text) = self.format_summary() else {
             println!(
                 "{}",
                 serde_json::json!({
-                    // icon name from format-icons
+                    "tooltip": tooltip,
                     "alt": "done",
                     "class": "done",
                 })
@@ -158,7 +243,7 @@ impl Runner {
             "{}",
             serde_json::json!({
                 "text": text,
-                "tooltip": self.format_pending_tooltip(),
+                "tooltip": tooltip,
                 "alt": "progress",
                 "class": "progress",
             })
@@ -191,36 +276,67 @@ impl Runner {
 
         Some(format!("{completion}%/{}", NeedBytes(need_bytes)))
     }
-    fn format_pending_tooltip(&self) -> String {
-        self.pending
+    fn format_devices_info_tooltip(&self) -> Option<String> {
+        let mut details = self
+            .pending
             .iter()
             .flat_map(|(device, folders)| {
                 let device_name = self
                     .devices
                     .get(device)
-                    .map(|v| v.as_str())
+                    .map(|name| name.as_str())
                     .unwrap_or(device.as_str());
-                folders
-                    .iter()
-                    .map(|(folder, status)| {
-                        let folder_name = self
-                            .folders
-                            .get(folder)
-                            .map(|v| v.as_str())
-                            .unwrap_or(folder.as_str());
+                let device_label = format!("{device_name}:");
+                folders.iter().filter_map(move |(folder, status)| {
+                    // hide line when 100% completion
+                    if status.completion.0 == 100.0 {
+                        return None;
+                    }
 
-                        format!(
-                            "{:<10} {:<10} ({:.0}%, {})",
-                            format!("{}:", device_name),
-                            folder_name,
-                            status.completion,
-                            status.need_bytes
-                        )
-                    })
-                    .collect::<Vec<_>>()
+                    let folder_name = self
+                        .folders
+                        .get(folder)
+                        .map(|name| name.as_str())
+                        .unwrap_or(folder.as_str());
+
+                    Some(format!(
+                        "{device_label:<10} {folder_name:<10} ({:.0}%, {})",
+                        status.completion, status.need_bytes,
+                    ))
+                })
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect::<Vec<_>>();
+        details.sort_unstable();
+
+        if self.connected_devices.is_empty() {
+            return None;
+        }
+
+        let mut devices = self
+            .connected_devices
+            .iter()
+            .map(|id| {
+                let name = self
+                    .devices
+                    .get(id)
+                    .map(|name| name.as_str())
+                    .unwrap_or(id.as_str());
+                let syncing = self.pending.get(id).is_some_and(|folders| {
+                    folders.values().any(|status| status.completion.0 != 100.0)
+                });
+                let status = if syncing { "in progress" } else { "synced" };
+                let device_label = format!("{name}:");
+                format!("{device_label:<10} {status}")
+            })
+            .collect::<Vec<_>>();
+        devices.sort_unstable();
+
+        let device_status = devices.join("\n");
+        if details.is_empty() {
+            return Some(device_status);
+        }
+
+        Some(format!("{}\n\n{device_status}", details.join("\n")))
     }
 }
 
@@ -348,6 +464,7 @@ impl FolderName {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", content = "data")]
 enum EventsResponseData {
+    DeviceConnected {},
     DeviceDisconnected {
         id: DeviceID,
     },
@@ -367,12 +484,16 @@ mod tests {
     use super::*;
     use crate::args::Args;
 
-    fn runner() -> Runner {
+    fn runner_with_base_url(base_url: &str) -> Runner {
         let args = Args {
             api_key: "test".to_string(),
-            base_url: "http://localhost".to_string(),
+            base_url: base_url.to_string(),
         };
         Runner::new(ApiClient::new(&args).unwrap())
+    }
+
+    fn runner() -> Runner {
+        runner_with_base_url("http://localhost")
     }
 
     fn insert_status(
@@ -430,5 +551,84 @@ mod tests {
         insert_status(&mut runner, "device", "empty", 75.0, 0, 0);
 
         assert_eq!(runner.format_summary().as_deref(), Some("75%/0 B"));
+    }
+
+    #[test]
+    fn tooltip_shows_pending_details_and_status_for_every_connected_device() {
+        let mut runner = runner();
+        runner.devices.insert(
+            DeviceID("laptop-id".to_string()),
+            DeviceName("laptop".to_string()),
+        );
+        runner.devices.insert(
+            DeviceID("desktop-id".to_string()),
+            DeviceName("desktop".to_string()),
+        );
+        runner.folders.insert(
+            FolderID("photos-id".to_string()),
+            FolderName("photos".to_string()),
+        );
+        runner
+            .connected_devices
+            .insert(DeviceID("laptop-id".to_string()));
+        runner
+            .connected_devices
+            .insert(DeviceID("desktop-id".to_string()));
+        insert_status(&mut runner, "laptop-id", "photos-id", 42.0, 1024, 2048);
+        insert_status(&mut runner, "desktop-id", "archive-id", 100.0, 0, 2048);
+
+        assert_eq!(
+            runner.format_devices_info_tooltip().as_deref(),
+            Some("laptop:    photos     (42%, 1 KiB)\n\ndesktop:   synced\nlaptop:    in progress")
+        );
+    }
+
+    #[test]
+    fn tooltip_uses_device_id_when_name_is_not_loaded() {
+        let mut runner = runner();
+        runner
+            .connected_devices
+            .insert(DeviceID("device-id".to_string()));
+
+        assert_eq!(
+            runner.format_devices_info_tooltip().as_deref(),
+            Some("device-id: synced")
+        );
+    }
+
+    #[test]
+    fn tooltip_is_absent_when_no_devices_are_connected() {
+        assert_eq!(runner().format_devices_info_tooltip(), None);
+    }
+
+    #[test]
+    fn api_error_sets_offline_and_discards_stale_status() {
+        let mut runner = runner_with_base_url("not a URL");
+        runner
+            .connected_devices
+            .insert(DeviceID("device-id".to_string()));
+        insert_status(&mut runner, "device-id", "folder-id", 42.0, 100, 200);
+        runner.since = 10;
+
+        assert!(!runner.refresh_connected_devices());
+        assert!(runner.offline);
+        assert_eq!(runner.since, 0);
+        assert!(runner.connected_devices.is_empty());
+        assert!(runner.pending.is_empty());
+    }
+
+    #[test]
+    fn device_connected_event_accepts_ignored_payload() {
+        let event = serde_json::from_value::<EventsResponseEntry>(serde_json::json!({
+            "id": 1,
+            "type": "DeviceConnected",
+            "data": {
+                "id": "device-id",
+                "addr": "127.0.0.1:22000"
+            }
+        }))
+        .unwrap();
+
+        assert!(matches!(event.data, EventsResponseData::DeviceConnected {}));
     }
 }
