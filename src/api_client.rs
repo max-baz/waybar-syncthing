@@ -19,11 +19,10 @@ impl ApiClient {
         })
     }
 
-    pub fn get(&self, path: &str) -> Result<Response> {
+    pub fn get(&self, path: &str) -> Result<Response, reqwest::Error> {
         self.client
             .get(format!("{}/{}", self.base_url, path))
             .send()
-            .map_err(Into::into)
     }
 
     fn build_client(args: &Args) -> Result<Client> {

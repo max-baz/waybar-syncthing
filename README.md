@@ -20,6 +20,7 @@ After installing, add this to `~/.config/waybar/config`:
 			// to hide module when done, remove this line
 			"done": "   ",
 			"disconnected": "   ",
+			"offline": "   ",
 		},
 		"return-type": "json",
 		"tooltip": true,
@@ -47,5 +48,8 @@ Customize appearance in `~/.config/waybar/style.css`:
 }
 #custom-syncthing.disconnected {
 	/* styles when no devices are connected */
+}
+#custom-syncthing.offline {
+	/* styles when syncthing is offline */
 }
 ```

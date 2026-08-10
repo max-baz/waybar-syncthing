@@ -1,10 +1,13 @@
 use crate::api_client::ApiClient;
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use std::{
     collections::{HashMap, HashSet},
     fmt,
+    time::Duration,
 };
+
+const OFFLINE_POLL_TIME: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct Runner {
@@ -14,6 +17,7 @@ pub struct Runner {
     folders: HashMap<FolderID, FolderName>,
     pending: HashMap<DeviceID, HashMap<FolderID, PendingStatus>>,
     since: u64,
+    offline: bool,
 }
 
 impl Runner {
@@ -25,28 +29,60 @@ impl Runner {
             folders: HashMap::new(),
             pending: HashMap::new(),
             since: 0,
+            offline: false,
         }
     }
 
     pub fn main_loop(&mut self) -> Result<()> {
         self.refresh_connected_devices()?;
         self.refresh_devices_and_folders()?;
-        self.print_status();
+        if !self.offline {
+            self.print_status();
+        }
 
         loop {
+            if self.offline {
+                std::thread::sleep(OFFLINE_POLL_TIME);
+                self.wait_online();
+                continue;
+            }
             self.get_events()?;
+            if !self.offline {
+                self.print_status();
+            }
+        }
+    }
+
+    fn get<T: DeserializeOwned>(&mut self, url: &str) -> Result<T, ()> {
+        match self.client.get(url) {
+            Ok(r) => match r.json::<T>() {
+                Ok(r) => {
+                    self.offline = false;
+                    return Ok(r);
+                }
+                Err(e) => self.offline_on_error(e),
+            },
+            Err(e) => self.offline_on_error(e),
+        }
+        Err(())
+    }
+
+    fn wait_online(&mut self) {
+        // if pass "events=Starting", request it waiting something, so requesting here any event
+        let _ = self.get::<serde_json::Value>("rest/events?since=0&limit=1");
+        if !self.offline {
+            // show "disconnected" status
             self.print_status();
         }
     }
 
     fn get_events(&mut self) -> Result<()> {
-        let response = self
-            .client
-            .get(&format!(
-                "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
-                self.since
-            ))?
-            .json::<EventsResponse>()?;
+        let Ok(response) = self.get::<EventsResponse>(&format!(
+            "rest/events?since={}&events=FolderCompletion,DeviceConnected,DeviceDisconnected",
+            self.since
+        )) else {
+            return Ok(());
+        };
 
         let need_device_refresh = response
             .iter()
@@ -120,10 +156,9 @@ impl Runner {
     }
 
     fn refresh_connected_devices(&mut self) -> Result<()> {
-        let response = self
-            .client
-            .get("rest/system/connections")?
-            .json::<SystemConnectionsResponse>()?;
+        let Ok(response) = self.get::<SystemConnectionsResponse>("rest/system/connections") else {
+            return Ok(());
+        };
 
         response
             .connections
@@ -146,10 +181,9 @@ impl Runner {
     fn refresh_devices_and_folders(&mut self) -> Result<()> {
         log::debug!("Refreshing devices...");
 
-        let response = self
-            .client
-            .get("rest/system/config")?
-            .json::<SystemConfigResponse>()?;
+        let Ok(response) = self.get::<SystemConfigResponse>("rest/system/config") else {
+            return Ok(());
+        };
 
         self.devices = response
             .devices
@@ -164,6 +198,28 @@ impl Runner {
             .collect();
 
         Ok(())
+    }
+
+    fn offline_on_error(&mut self, e: reqwest::Error) {
+        if self.offline {
+            return;
+        }
+
+        eprintln!("failed to send api request, setting offline status, error: {e}");
+        println!(
+            "{}",
+            serde_json::json!({
+                "tooltip": "Syncthing is offline",
+                "alt": "offline",
+                "class": "offline",
+            })
+        );
+        self.offline = true;
+        self.since = 0;
+        self.devices.clear();
+        self.connected_devices.clear();
+        self.folders.clear();
+        self.pending.clear();
     }
 
     fn print_status(&self) {
